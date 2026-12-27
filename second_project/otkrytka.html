@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Новогодняя открытка</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; }
+  #intro {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: #000;
+    z-index: 50;
+    transition: opacity 1.8s ease;
+  }
+  #intro.out { opacity: 0; pointer-events: none; }
+  #intro-text {
+    font: 700 clamp(18px, 3.2vw, 34px)/1.7 "Consolas", "Courier New", monospace;
+    color: #eafff0;
+    text-align: center;
+    white-space: pre-line;
+    letter-spacing: 2px;
+    text-shadow: 0 0 14px rgba(70, 255, 140, 0.8), 0 0 34px rgba(70, 255, 140, 0.4);
+    padding: 0 24px;
+  }
+  #intro-text::after {
+    content: "▌";
+    color: rgba(90, 255, 150, 0.9);
+    animation: blink 0.8s steps(1) infinite;
+  }
+  #intro-text.done::after { animation: none; opacity: 0; }
+  @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+  #overlay {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 24px;
+    background: rgba(2, 5, 26, 0.35);
+    z-index: 30;
+  }
+  #start-btn {
+    font: 700 28px/1 system-ui, sans-serif;
+    color: #eafff0;
+    background: rgba(40, 255, 120, 0.12);
+    border: 2px solid rgba(70, 255, 140, 0.7);
+    border-radius: 14px;
+    padding: 22px 64px;
+    cursor: pointer;
+    letter-spacing: 2px;
+    box-shadow: 0 0 40px rgba(70, 255, 140, 0.25);
+    opacity: 0;
+    transition: opacity .9s ease, transform .15s, box-shadow .15s, background .15s;
+  }
+  #start-btn:hover {
+    background: rgba(40, 255, 120, 0.25);
+    box-shadow: 0 0 60px rgba(70, 255, 140, 0.45);
+    transform: scale(1.05);
+  }
+  #start-btn.in { opacity: 1; }
+  #note {
+    font: 14px/1.5 system-ui, sans-serif;
+    color: rgba(255, 255, 255, 0.5);
+    text-align: center;
+    opacity: 0;
+    transform: translateY(14px);
+    transition: opacity .9s ease, transform .9s ease;
+  }
+  #note.in { opacity: 1; transform: none; }
+
+  #cd {
+    text-align: center;
+    font-family: "Consolas", "Courier New", monospace;
+    color: #eafff0;
+    transition: opacity 1.2s ease;
+  }
+  #cd.out { opacity: 0; }
+  .cd-top {
+    font-size: 15px; letter-spacing: 5px; text-transform: uppercase;
+    color: rgba(140, 255, 180, 0.7); margin-bottom: 14px;
+  }
+  .cd-main span {
+    display: inline-block; min-width: 56px;
+    font-size: 40px; font-weight: 700;
+    text-shadow: 0 0 14px rgba(70, 255, 140, 0.8), 0 0 34px rgba(70, 255, 140, 0.4);
+  }
+  .cd-main i {
+    font-style: normal; font-size: 14px; letter-spacing: 1px;
+    color: rgba(140, 255, 180, 0.65); margin: 0 14px 0 5px;
+  }
+  .cd-sub { margin-top: 16px; font-size: 13px; color: rgba(255, 255, 255, 0.45); }
+
+  #error-msg {
+    position: fixed; left: 0; right: 0; top: 20px;
+    text-align: center;
+    font: 16px/1.4 system-ui, sans-serif;
+    color: #ff4444;
+    background: rgba(0,0,0,0.7);
+    padding: 10px;
+    z-index: 40;
+    display: none;
+  }
+  #fatal {
+    position: fixed; bottom: 8px; left: 8px; right: 8px;
+    background: rgba(120, 0, 0, 0.92);
+    color: #fff;
+    font: 12px/1.4 monospace;
+    padding: 8px;
+    white-space: pre-wrap;
+    border-radius: 8px;
+    z-index: 9999;
+    display: none;
+  }
+  audio { display: none; }
+</style>
+</head>
+<body>
+
+<audio id="bgm" src="final_sound.mp3" loop></audio>
+
+<div id="error-msg">Ошибка: не найден файл final_sound.mp3. Проверьте имя и папку!</div>
+<div id="fatal"></div>
+
+<canvas id="cv"></canvas>
+
+<div id="overlay" hidden>
+  <div id="cd">
+    <div class="cd-top">до нового года осталось</div>
+    <div class="cd-main">
+      <span id="cd-d">0</span><i>дн</i>
+      <span id="cd-h">0</span><i>ч</i>
+      <span id="cd-m">0</span><i>мин</i>
+      <span id="cd-s">0</span><i>сек</i>
+    </div>
+    <div class="cd-sub">когда счётчик дойдёт до нуля — откроется сюрприз</div>
+  </div>
+  <button id="start-btn" hidden>СТАРТ</button>
+  <div id="note" hidden>звук включится сразу после нажатия</div>
+</div>
+
+<div id="intro"><div id="intro-text"></div></div>
+
+<script>
+"use strict";
+
+/* ---------- ЭКРАН ОШИБОК ---------- */
+var _fatalShown = 0;
+function showFatal(text) {
+  _fatalShown++;
+  if (_fatalShown > 3) return;
+  var d = document.getElementById("fatal");
+  d.style.display = "block";
+  d.textContent += "ОШИБКА: " + text + "\n";
+}
+window.onerror = function (msg, src, line, col) {
+  showFatal(msg + " (строка " + line + ", символ " + col + ")");
+  return false;
+};
+
+/* ================= НАСТРОЙКИ ================= */
+const TEST_MODE = false;    /* true — отсчёт 10 секунд (для проверки);
+                              перед отправкой деду с бабушкой поставьте false */
+const SIG_DELAY = 95;
+const SIG_TEXT = "с любовью, ваш внук";
+const INTRO_TEXT = "С Новым годом!\nПусть в новом году сбудутся все мечты";
+const INTRO_CHAR_MS = 90;
+const INTRO_HOLD = 3.2;
+const DENS = 1.0;          /* если тормозит — поставьте 0.6 */
+
+const CW = 5, CH = 7;
+const TREE_H = 2.5, TREE_R = 1.15, BASE_Y = -1.2, TIERS = 5;
+const CAM_DIST = 9.0, TILT = 0.22;
+const GOLD = [255, 205, 70], RED = [230, 45, 50];
+const BAUBLES = [RED, GOLD, [70, 130, 255], [255, 125, 190], [255, 150, 40], [170, 90, 230]];
+const GAR_PAL = [[255, 80, 80], [255, 210, 77], [90, 255, 122], [77, 195, 255],
+                 [180, 90, 255], [255, 122, 217], [90, 255, 212]];
+const NSNOW = 420;
+const FW_PAL = ["#ff5a5a", "#ffd24d", "#5aff7a", "#4dc3ff", "#b45aff", "#ff7ad9", "#5affd4"];
+
+const GIFTS = [
+  [200, 1.20, [.55, .42, .50],  25, [150, 100, 210], GOLD, 0.00],
+  [250, 1.05, [.42, .55, .42], -15, [60, 170, 90],   RED,  0.25],
+  [320, 1.30, [.60, .40, .50],  40, RED,             GOLD, 0.50],
+  [10,  1.20, [.45, .35, .45],  10, [60, 100, 230],  RED,  0.75],
+  [80,  1.25, [.50, .45, .50], -30, [235, 120, 40],  GOLD, 1.00],
+  [140, 1.10, [.38, .30, .38],  20, RED,             GOLD, 1.25],
+  [30,  1.45, [.65, .50, .55], -35, GOLD,            RED,  1.50],
+  [110, 1.50, [.40, .40, .55],  15, [255, 150, 40],  RED,  1.75],
+  [160, 1.55, [.55, .35, .45], -20, [70, 130, 255],  GOLD, 2.00],
+  [290, 1.50, [.45, .55, .40],  30, [170, 90, 230],  RED,  2.25]
+];
+
+/* ================= ГЛИФЫ 5x7 ================= */
+const GLYPH_ROWS = {
+  "0": [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+  "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+  "#": [".#.#.", ".#.#.", "#####", ".#.#.", "#####", ".#.#.", ".#.#."],
+  "$": ["..#..", ".####", "#.#..", ".###.", "..#.#", "####.", "..#.."],
+  "%": ["##..#", "##..#", "...#.", "..#..", ".#...", "#..##", "#..##"],
+  "&": [".##..", "#..#.", "#.#..", ".#...", "#.#.#", "#..#.", ".##.#"],
+  "*": [".....", "#.#.#", ".###.", "#####", ".###.", "#.#.#", "....."],
+  "+": [".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."],
+  "=": [".....", ".....", "#####", ".....", "#####", ".....", "....."]
+};
+const GLM = [];
+function pushGlyph(rows) {
+  const m = new Uint8Array(35);
+  rows.forEach(function (row, gy) {
+    for (let gx = 0; gx < 5; gx++) if (row[gx] === "#") m[gy * 5 + gx] = 1;
+  });
+  GLM.push(m);
+}
+for (const ch of Object.keys(GLYPH_ROWS)) pushGlyph(GLYPH_ROWS[ch]);
+GLM.push(new Uint8Array(35));
+const NG = GLM.length;
+
+/* ================= ГЕНЕРАТОР СЛУЧАЙНЫХ ЧИСЕЛ ================= */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(7);
+const R = function (a, b) { return a + rng() * (b - a); };
+function gauss() {
+  let u = 0, v = 0;
+  while (u === 0) u = rng();
+  while (v === 0) v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+/* ================= ГЕОМЕТРИЯ ================= */
+function treeRadius(h) {
+  const frac = (h * TIERS) % 1;
+  return TREE_R * (1 - h) * (0.62 + 0.38 * (1 - frac));
+}
+function rotY(x, z, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [x * c + z * s, -x * s + z * c];
+}
+function rotYArr(pts, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  const out = new Float32Array(pts.length);
+  for (let i = 0; i < pts.length; i += 3) {
+    out[i]     = pts[i] * c + pts[i + 2] * s;
+    out[i + 1] = pts[i + 1];
+    out[i + 2] = -pts[i] * s + pts[i + 2] * c;
+  }
+  return out;
+}
+function spherePts(cx, cy, cz, rad, n) {
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const x = gauss(), y = gauss(), z = gauss();
+    const l = Math.sqrt(x * x + y * y + z * z) || 1;
+    out[i * 3] = cx + x / l * rad;
+    out[i * 3 + 1] = cy + y / l * rad;
+    out[i * 3 + 2] = cz + z / l * rad;
+  }
+  return out;
+}
+function boxSurface(size, n) {
+  const sx = size[0], sy = size[1], sz = size[2];
+  const areas = [sy * sz, sy * sz, sx * sz, sx * sz, sx * sy, sx * sy];
+  const tot = areas[0] + areas[1] + areas[2] + areas[3] + areas[4] + areas[5];
+  const pts = new Float32Array(n * 3), nrm = new Int8Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    let r = rng() * tot, f = 0;
+    while (r > areas[f]) { r -= areas[f]; f++; }
+    const axis = f >> 1, sign = (f & 1) ? 1 : -1;
+    let px = (rng() - 0.5) * sx, py = (rng() - 0.5) * sy, pz = (rng() - 0.5) * sz;
+    if (axis === 0) px = sign * sx / 2;
+    else if (axis === 1) py = sign * sy / 2;
+    else pz = sign * sz / 2;
+    pts[i * 3] = px; pts[i * 3 + 1] = py; pts[i * 3 + 2] = pz;
+    nrm[i * 3 + axis] = sign;
+  }
+  return [pts, nrm];
+}
+
+/* ================= СБОРКА ОБЛАКА ТОЧЕК ================= */
+const PV = [], CV = [], TV = [], GV = [];
+let gidSeq = 0;
+const u8 = function (v) { return v < 0 ? 0 : (v > 255 ? 255 : Math.round(v)); };
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+function push(x, y, z, r, g, b, t) {
+  PV.push(x, y, z); CV.push(u8(r), u8(g), u8(b)); TV.push(t); GV.push(gidSeq++ % NG);
+}
+function pushMany(pts, c, t) {
+  for (let j = 0; j < pts.length; j += 3)
+    push(pts[j], pts[j + 1], pts[j + 2], c[0], c[1], c[2], t);
+}
+
+let posX, posY, posZ, colR, colG, colB, t0, gid, N = 0;
+let GROUND_R = 1.8, SNOW_X = 3;
+
+function buildScene() {
+  PV.length = CV.length = TV.length = GV.length = 0; gidSeq = 0;
+
+  let n = Math.round(clamp(52000 * DENS * Math.pow(GROUND_R / 1.8, 2), 30000, 95000));
+  for (let i = 0; i < n; i++) {
+    const r = GROUND_R * Math.sqrt(rng()), a = rng() * 2 * Math.PI;
+    const sh = 190 + rng() * 60;
+    push(r * Math.cos(a), BASE_Y - 0.02, r * Math.sin(a), sh * .85, sh * .93, sh, r * 0.30);
+  }
+  n = 300;
+  for (let i = 0; i < n; i++) {
+    const a = rng() * 2 * Math.PI;
+    push(0.13 * Math.cos(a), BASE_Y + rng() * 0.3, 0.13 * Math.sin(a), 110, 70, 40, 0.2);
+  }
+  n = Math.round(45000 * DENS);
+  for (let i = 0; i < n; i++) {
+    const h = Math.pow(rng(), 0.85), a = rng() * 2 * Math.PI;
+    const r = treeRadius(h) * (1 - Math.pow(rng(), 3) * 0.85);
+    const k = rng();
+    push(r * Math.cos(a), BASE_Y + h * TREE_H, r * Math.sin(a),
+      15 + 35 * k, 105 + 125 * k, 25 + 40 * k,
+      0.4 + h * 2.8 + rng() * 0.25);
+  }
+  n = Math.round(7000 * DENS);
+  for (let i = 0; i < n; i++) {
+    const h = rng(), a = rng() * 2 * Math.PI;
+    const r = treeRadius(h) * R(0.97, 1.06);
+    const k = rng();
+    push(r * Math.cos(a), BASE_Y + h * TREE_H, r * Math.sin(a),
+      205 + 45 * k, 220 + 33 * k, 235 + 20 * k,
+      0.4 + h * 2.8 + rng() * 0.25);
+  }
+  n = Math.round(8000 * DENS);
+  const hs = [];
+  for (let i = 0; i < n; i++) hs.push(R(0.07, 0.90));
+  hs.sort(function (p, q) { return p - q; });
+  for (let i = 0; i < n; i++) {
+    const h = hs[i], ang = h * 5.5 * 2 * Math.PI;
+    const r = treeRadius(h) * 1.04, m = R(0.85, 1.1);
+    const c = GAR_PAL[(i >> 3) % GAR_PAL.length];
+    push(r * Math.cos(ang), BASE_Y + h * TREE_H + R(-0.02, 0.02), r * Math.sin(ang),
+      c[0] * m, c[1] * m, c[2] * m, 3.4 + (h - 0.07) * 2.2);
+  }
+  for (let i = 0; i < 48; i++) {
+    const h = R(0.08, 0.85), a = R(0, 2 * Math.PI);
+    const r = treeRadius(h) * 0.97;
+    const sp = spherePts(r * Math.cos(a), BASE_Y + h * TREE_H - 0.03, r * Math.sin(a),
+      0.1, Math.max(240, Math.round(600 * DENS)));
+    const c = BAUBLES[i % BAUBLES.length], tt = 4.6 + i * 0.08;
+    pushMany(sp, c, tt);
+  }
+  (function star() {
+    const cy = BASE_Y + TREE_H + 0.13, need = Math.max(800, Math.round(2500 * DENS)), acc = [];
+    while (acc.length < need) {
+      const x = R(-1, 1), y = R(-1, 1);
+      const ang = Math.atan2(y, x), rad = Math.hypot(x, y);
+      const d = Math.abs(((ang - Math.PI / 2 + Math.PI / 5) % (2 * Math.PI / 5) + 2 * Math.PI / 5) % (2 * Math.PI / 5) - Math.PI / 5);
+      if (rad <= 1.0 + (0.42 - 1.0) * d / (Math.PI / 5))
+        acc.push([x * 0.19, cy + y * 0.19, R(-0.04, 0.04)]);
+    }
+    for (const p of acc) push(p[0], p[1], p[2], 255, 215, 80, 4.2);
+  })();
+  for (const G of GIFTS) {
+    const deg = G[0], dist = G[1], size = G[2], yaw = G[3], color = G[4], rib = G[5], delay = G[6];
+    const a = deg * Math.PI / 180, y = yaw * Math.PI / 180;
+    const sx = size[0], sy = size[1], sz = size[2];
+    const bx = dist * Math.cos(a), by = BASE_Y + sy / 2, bz = dist * Math.sin(a);
+    const bn = boxSurface(size, Math.max(2400, Math.round(6500 * DENS)));
+    const pts = bn[0], nrm = bn[1];
+    const w = 0.06 * (sx + sz);
+    const rp = rotYArr(pts, y);
+    for (let i = 0; i < pts.length; i += 3) {
+      const isRib = ((Math.abs(pts[i]) < w) && nrm[i] === 0) ||
+                    ((Math.abs(pts[i + 2]) < w) && nrm[i + 2] === 0);
+      const c = isRib ? rib : color, m = R(0.85, 1.1);
+      const tt = 5.4 + delay + (pts[i + 1] / sy + 0.5) * 0.4 + (isRib ? 0.35 : 0);
+      push(rp[i] + bx, rp[i + 1] + by, rp[i + 2] + bz, c[0] * m, c[1] * m, c[2] * m, tt);
+    }
+    for (const sgn of [-1, 1]) {
+      const bow = spherePts(sgn * 0.07, sy / 2 + 0.03, 0, 0.055, Math.round(100 * DENS) + 20);
+      const rb = rotYArr(bow, y);
+      pushMany(rb, rib, 6.6 + delay);
+    }
+  }
+  (function snowman() {
+    const sa = -40 * Math.PI / 180, sd = 1.65;
+    const mx = sd * Math.cos(sa), mz = sd * Math.sin(sa);
+    const T0 = 7.2;
+    pushMany(spherePts(mx, BASE_Y + 0.28, mz, 0.28, Math.round(3200 * DENS)), [228, 236, 248], T0);
+    pushMany(spherePts(mx, BASE_Y + 0.63, mz, 0.20, Math.round(2200 * DENS)), [222, 231, 246], T0 + 0.4);
+    pushMany(spherePts(mx, BASE_Y + 0.92, mz, 0.13, Math.round(1300 * DENS)), [232, 240, 250], T0 + 0.8);
+    (function carrot() {
+      const dx = Math.cos(sa), dz = Math.sin(sa);
+      const steps = 26, per = Math.round(6 * DENS) + 2;
+      for (let s = 0; s < steps; s++) {
+        const f = s / steps;
+        const cx2 = mx + dx * (0.13 + f * 0.30);
+        const cy2 = BASE_Y + 0.92 + 0.02 + f * 0.05;
+        const cz2 = mz + dz * (0.13 + f * 0.30);
+        const rr = 0.035 * (1 - f * 0.8);
+        for (let j = 0; j < per; j++) {
+          const a = rng() * 6.28;
+          push(cx2 + Math.cos(a) * rr, cy2 + Math.sin(a) * rr, cz2 + (rng() - 0.5) * rr,
+            250, 145, 40, T0 + 1.2);
+        }
+      }
+    })();
+    for (const off of [-0.05, 0.05]) {
+      pushMany(spherePts(mx + Math.cos(sa + off * 0.9) * 0.12, BASE_Y + 0.95,
+                         mz + Math.sin(sa + off * 0.9) * 0.12 + 0.10, 0.012, 10),
+        [25, 25, 35], T0 + 1.3);
+    }
+    for (const yy of [0.70, 0.60, 0.50]) {
+      pushMany(spherePts(mx + Math.cos(sa) * 0.12, BASE_Y + yy,
+                         mz + Math.sin(sa) * 0.12 + 0.10, 0.014, 10),
+        [30, 30, 45], T0 + 1.35);
+    }
+    for (const sgn of [-1, 1]) {
+      const aa = sa + sgn * 1.35;
+      let cx2 = mx, cy2 = BASE_Y + 0.66, cz2 = mz;
+      for (let s = 0; s < 14; s++) {
+        cx2 += Math.cos(aa) * 0.045;
+        cz2 += Math.sin(aa) * 0.045;
+        cy2 += 0.012 + s * 0.004;
+        push(cx2, cy2, cz2, 120, 78, 45, T0 + 1.4);
+      }
+    }
+    for (let s = 0; s < 5; s++) {
+      const cy2 = BASE_Y + 1.03 + s * 0.022;
+      const rr = 0.085;
+      const ring = Math.round(90 * DENS) + 30;
+      for (let j = 0; j < ring; j++) {
+        const a = rng() * 6.28;
+        push(mx + Math.cos(a) * rr, cy2, mz + Math.sin(a) * rr, 42, 42, 58, T0 + 1.5);
+      }
+    }
+    for (let j = 0; j < Math.round(160 * DENS) + 40; j++) {
+      const a = rng() * 6.28, rr = 0.15 * Math.sqrt(rng());
+      push(mx + Math.cos(a) * rr, BASE_Y + 1.045, mz + Math.sin(a) * rr, 52, 52, 70, T0 + 1.5);
+    }
+  })();
+
+  N = TV.length;
+  posX = new Float32Array(N); posY = new Float32Array(N); posZ = new Float32Array(N);
+  colR = new Uint8Array(N); colG = new Uint8Array(N); colB = new Uint8Array(N);
+  t0 = new Float32Array(N); gid = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    posX[i] = PV[i * 3]; posY[i] = PV[i * 3 + 1]; posZ[i] = PV[i * 3 + 2];
+    colR[i] = CV[i * 3]; colG[i] = CV[i * 3 + 1]; colB[i] = CV[i * 3 + 2];
+    t0[i] = TV[i]; gid[i] = GV[i];
+  }
+  PV.length = CV.length = TV.length = GV.length = 0;
+
+  projX = new Float32Array(N); projY = new Float32Array(N); projZ = new Float32Array(N);
+  projS = new Float32Array(N); projB = new Uint16Array(N); projO = new Int32Array(N);
+  orderTmp = new Int32Array(N);
+}
+
+/* ================= ХОЛСТ И БУФЕРЫ ================= */
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+let W = 0, H = 0, FOCAL = 2000;
+let COLS = 0, ROWS = 0, NC = 0;
+let img = null, data = null;
+let cellGid = null, cellR = null, cellG = null, cellB = null, occ = null, occN = 0;
+let orderTmp = null, projX = null, projY = null, projZ = null, projS = null, projB = null, projO = null;
+
+let snowX, snowY, snowZ, fall, phase;
+const snowPix = [];
+
+const NB = 1024, zmin = -5, zmax = 5, zinv = NB / (zmax - zmin);
+const counts = new Int32Array(NB);
+function bucketOf(zc) {
+  let b = ((zc - zmin) * zinv) | 0;
+  if (b < 0) b = 0; else if (b >= NB) b = NB - 1;
+  return b;
+}
+
+function setup() {
+  W = window.innerWidth; H = window.innerHeight;
+  if (W < 50 || H < 50) return;   /* окно временно свернулось — пропускаем такт */
+  FOCAL = 2250 * H / 900;
+  GROUND_R = Math.max(1.8, (W / 2) * (CAM_DIST + 0.3) / FOCAL + 0.2);
+  SNOW_X = Math.max(3, GROUND_R + 0.6);
+  COLS = Math.ceil(W / CW); ROWS = Math.ceil(H / CH); NC = COLS * ROWS;
+  cv.width = W; cv.height = H;
+  cv.style.width = W + "px"; cv.style.height = H + "px";
+  img = ctx.createImageData(W, H); data = img.data;
+  for (let i = 3; i < data.length; i += 4) data[i] = 255;
+  cellGid = new Int8Array(NC).fill(-1);
+  cellR = new Uint8Array(NC); cellG = new Uint8Array(NC); cellB = new Uint8Array(NC);
+  occ = new Int32Array(NC); occN = 0;
+
+  buildScene();
+
+  snowX = new Float32Array(NSNOW); snowY = new Float32Array(NSNOW); snowZ = new Float32Array(NSNOW);
+  fall = new Float32Array(NSNOW); phase = new Float32Array(NSNOW);
+  for (let i = 0; i < NSNOW; i++) {
+    snowX[i] = (rng() * 2 - 1) * SNOW_X;
+    snowY[i] = BASE_Y + rng() * (2.4 - BASE_Y);
+    snowZ[i] = (rng() * 2 - 1) * SNOW_X;
+    fall[i] = R(0.25, 0.7); phase[i] = R(0, 6.28);
+  }
+  snowPix.length = 0;
+
+  stars2D.length = 0;
+  for (let i = 0; i < 110; i++)
+    stars2D.push({ x: rng(), y: rng() * 0.85, r: 0.4 + rng() * 1.1, ph: rng() * 6.28, sp: 0.6 + rng() * 1.4 });
+  waitSnow.length = 0;
+  for (let i = 0; i < 260; i++)
+    waitSnow.push({ x: rng(), y: rng(), r: 1 + rng() * 2.2, v: 26 + rng() * 44, ph: rng() * 6.28, sw: 10 + rng() * 26 });
+}
+
+/* ================= РЕНДЕР 3D-СЦЕНЫ ================= */
+const tiltC = Math.cos(TILT), tiltS = Math.sin(TILT);
+const titleT = 9.0;
+let fw = [], fwIdx = 0, fwLaunches = [];
+
+function render3D(t, angle) {
+  for (let k = 0; k < occN; k++) {
+    const c = occ[k];
+    cellGid[c] = -1;
+    const x0 = (c % COLS) * CW, y0 = ((c / COLS) | 0) * CH;
+    const xlim = Math.min(CW, W - x0), ylim = Math.min(CH, H - y0);
+    for (let gy = 0; gy < ylim; gy++) {
+      let i4 = ((y0 + gy) * W + x0) * 4;
+      for (let gx = 0; gx < xlim; gx++, i4 += 4) {
+        data[i4] = 0; data[i4 + 1] = 0; data[i4 + 2] = 0;
+      }
+    }
+  }
+  for (let k = 0; k < snowPix.length; k++) {
+    const i4 = snowPix[k] * 4;
+    data[i4] = 0; data[i4 + 1] = 0; data[i4 + 2] = 0;
+  }
+  snowPix.length = 0;
+
+  counts.fill(0);
+  const rotC = Math.cos(angle), rotS = Math.sin(angle);
+  let m = 0;
+  for (let i = 0; i < N; i++) {
+    if (t0[i] > t) continue;
+    const x = posX[i], y = posY[i], z = posZ[i];
+    const rx = x * rotC + z * rotS;
+    const rz = -x * rotS + z * rotC;
+    if (rz >= CAM_DIST - 0.1) continue;
+    const yy = y * tiltC - rz * tiltS;
+    const zc = y * tiltS + rz * tiltC;
+    const k = FOCAL / (CAM_DIST - zc);
+    const px = W / 2 + rx * k, py = H / 2 - yy * k;
+    if (px < -CW || px > W + CW || py < -CH || py > H + CH) continue;
+    const b = bucketOf(zc);
+    projZ[m] = zc; projS[m] = clamp(0.45 + 0.55 * (zc + 2.2) / 4.4, 0.45, 1);
+    projX[m] = px; projY[m] = py; projO[m] = i; projB[m] = b; counts[b]++;
+    m++;
+  }
+  let sum = 0;
+  for (let b = 0; b < NB; b++) { const c = counts[b]; counts[b] = sum; sum += c; }
+  for (let i = 0; i < m; i++) orderTmp[counts[projB[i]]++] = i;
+
+  occN = 0;
+  for (let i = 0; i < m; i++) {
+    const j = orderTmp[i], p = projO[j];
+    const cxx = (projX[j] / CW) | 0, cyy = (projY[j] / CH) | 0;
+    if (cxx < 0 || cxx >= COLS || cyy < 0 || cyy >= ROWS) continue;
+    const cell = cyy * COLS + cxx;
+    if (cellGid[cell] < 0) { occ[occN++] = cell; cellGid[cell] = 0; }
+    const s = projS[j];
+    cellGid[cell] = gid[p];
+    cellR[cell] = u8(colR[p] * s);
+    cellG[cell] = u8(colG[p] * s);
+    cellB[cell] = u8(colB[p] * s);
+  }
+
+  const BGM = 0.38;
+  for (let k = 0; k < occN; k++) {
+    const c = occ[k];
+    const x0 = (c % COLS) * CW, y0 = ((c / COLS) | 0) * CH;
+    const gl = GLM[cellGid[c]];
+    const r = cellR[c], g = cellG[c], b = cellB[c];
+    const xlim = Math.min(CW, W - x0), ylim = Math.min(CH, H - y0);
+    for (let gy = 0; gy < ylim; gy++) {
+      let i4 = ((y0 + gy) * W + x0) * 4;
+      for (let gx = 0; gx < xlim; gx++, i4 += 4) {
+        if (gl[gy * 5 + gx]) { data[i4] = r; data[i4 + 1] = g; data[i4 + 2] = b; }
+        else { data[i4] = (r * BGM) | 0; data[i4 + 1] = (g * BGM) | 0; data[i4 + 2] = (b * BGM) | 0; }
+      }
+    }
+  }
+
+  for (let i = 0; i < NSNOW; i++) {
+    const rot = rotY(snowX[i], snowZ[i], angle);
+    const rz = rot[1];
+    if (rz >= CAM_DIST - 0.1) continue;
+    const yy = snowY[i] * tiltC - rz * tiltS;
+    const zc = snowY[i] * tiltS + rz * tiltC;
+    const k = FOCAL / (CAM_DIST - zc);
+    const px = (W / 2 + rot[0] * k) | 0, py = (H / 2 - yy * k) | 0;
+    const v = (255 * clamp(0.5 + 0.5 * (zc + 2.2) / 4.4, 0.5, 1)) | 0;
+    for (let dx = 0; dx < 2; dx++) for (let dy = 0; dy < 2; dy++) {
+      const X = px + dx, Y = py + dy;
+      if (X < 0 || X >= W || Y < 0 || Y >= H) continue;
+      const i4 = (Y * W + X) * 4;
+      data[i4] = v; data[i4 + 1] = v; data[i4 + 2] = v;
+      snowPix.push(Y * W + X);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function updateSnow3D(dt) {
+  for (let i = 0; i < NSNOW; i++) {
+    snowY[i] -= fall[i] * dt;
+    snowX[i] += Math.sin(tScene * 1.3 + phase[i]) * 0.15 * dt;
+    if (snowY[i] < BASE_Y) { snowY[i] = 2.4; snowX[i] = (rng() * 2 - 1) * SNOW_X; }
+  }
+}
+
+/* ---------- САЛЮТ ---------- */
+function burst(x, y) {
+  const n = 90 + ((Math.random() * 60) | 0);
+  const ci = Math.floor(Math.random() * FW_PAL.length);
+  const sp = Math.min(W, H) * 0.30 * (0.35 + Math.random() * 0.35);
+  fw.push({ type: "f", x: x, y: y, t: 0 });
+  for (let i = 0; i < n; i++) {
+    const ang = Math.random() * 6.283;
+    const v = sp * (0.35 + Math.random() * 0.75);
+    fw.push({
+      type: "p",
+      x: x, y: y,
+      vx: Math.cos(ang) * v + (Math.random() - 0.5) * 20,
+      vy: Math.sin(ang) * v + (Math.random() - 0.5) * 20,
+      life: 0, ml: 1.2 + Math.random() * 0.8,
+      ci: Math.random() < 0.75 ? ci : Math.floor(Math.random() * FW_PAL.length),
+      ph: Math.random() * 6.28,
+      r: 1.4 + Math.random() * 1.2
+    });
+  }
+}
+function updFw(t, dt) {
+  while (fwIdx < fwLaunches.length && t >= fwLaunches[fwIdx]) {
+    fwIdx++;
+    burst(W * (0.1 + Math.random() * 0.8), H * (0.10 + Math.random() * 0.35));
+  }
+  if (fwLaunches.length && fwIdx >= fwLaunches.length)
+    fwLaunches.push(fwLaunches[fwLaunches.length - 1] + 4.5 + Math.random() * 4.5);
+  for (let i = fw.length - 1; i >= 0; i--) {
+    const p = fw[i];
+    if (p.type === "f") {
+      p.t += dt;
+      if (p.t > 0.35) fw.splice(i, 1);
+    } else {
+      p.vy += 95 * dt;
+      p.vx *= 1 / (1 + 1.1 * dt);
+      p.vy *= 1 / (1 + 0.5 * dt);
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.life += dt;
+      if (p.life >= p.ml) fw.splice(i, 1);
+    }
+  }
+}
+function drawFw() {
+  if (!fw.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (const p of fw) {
+    if (p.type === "f") {
+      const k = 1 - p.t / 0.35;
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 50 + 90 * p.t / 0.35);
+      g.addColorStop(0, "rgba(255,240,200," + (0.5 * k).toFixed(3) + ")");
+      g.addColorStop(1, "rgba(255,240,200,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(p.x - 150, p.y - 150, 300, 300);
+      continue;
+    }
+    const q = 1 - p.life / p.ml;
+    const tw = 0.65 + 0.35 * Math.sin(tScene * 18 + p.ph);
+    ctx.globalAlpha = Math.max(0, q * q * tw);
+    ctx.fillStyle = FW_PAL[p.ci];
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (0.5 + 0.5 * q), 0, 6.283); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+/* ---------- НАДПИСЬ «С НОВЫМ ГОДОМ!» ---------- */
+function drawTitle() {
+  const lt = tScene - titleT;
+  if (lt < 0) return;
+  const e = 1 - Math.pow(1 - Math.min(lt / 1.6, 1), 3);
+  const y = Math.round(H * 0.10) + (1 - e) * 20;
+  const fs = clamp(Math.min(W * 0.055, 38), 14, 38);
+  ctx.save();
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "700 " + fs + 'px "Consolas","Courier New",monospace';
+  try { ctx.letterSpacing = Math.round(fs * 0.12) + "px"; } catch (err) {}
+  ctx.globalAlpha = e * (0.85 + 0.15 * Math.sin(tScene * 1.8));
+  ctx.shadowColor = "rgba(90,255,150,0.9)";
+  ctx.shadowBlur = 26;
+  ctx.fillStyle = "#eafff0";
+  ctx.fillText("С НОВЫМ ГОДОМ!", W / 2, y);
+  ctx.shadowBlur = 10;
+  ctx.fillText("С НОВЫМ ГОДОМ!", W / 2, y);
+  try { ctx.letterSpacing = "0px"; } catch (err) {}
+  ctx.restore();
+}
+
+/* ---------- ПОДПИСЬ В ФИНАЛЕ ---------- */
+function drawSignature() {
+  const lt = tScene - SIG_DELAY;
+  if (lt < 0) return;
+  const e = 1 - Math.pow(1 - Math.min(lt / 4, 1), 3);
+  const fs = clamp(Math.round(W * 0.032), 13, 20);
+  ctx.save();
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  ctx.font = "600 " + fs + 'px "Consolas","Courier New",monospace';
+  try { ctx.letterSpacing = Math.round(fs * 0.1) + "px"; } catch (err) {}
+  ctx.globalAlpha = e * (0.6 + 0.15 * Math.sin(tScene * 1.2));
+  ctx.shadowColor = "rgba(140,255,180,0.7)";
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = "rgba(220,255,235,0.95)";
+  ctx.fillText(SIG_TEXT, W / 2, H - 24);
+  try { ctx.letterSpacing = "0px"; } catch (err) {}
+  ctx.restore();
+}
+
+function scheduleScene() {
+  fwLaunches = [];
+  for (let i = 0; i < 6; i++) fwLaunches.push(9.6 + i * (0.8 + Math.random() * 0.6));
+  fwIdx = 0;
+}
+
+/* ================= ФОНОВЫЙ РЕЖИМ (отсчёт) ================= */
+const stars2D = [], waitSnow = [];
+
+function renderWait(t, dt) {
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  for (const s of stars2D) {
+    ctx.globalAlpha = 0.3 + 0.4 * (0.5 + 0.5 * Math.sin(t * s.sp + s.ph));
+    ctx.fillStyle = "#dfe8ff";
+    ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r, 0, 6.283); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  const wind = Math.sin(t * 0.1) * 14;
+  for (const f of waitSnow) {
+    f.y += f.v * dt / H;
+    f.x += (Math.sin(t * f.sw * 0.1 + f.ph) * f.sw + wind) * dt / W;
+    if (f.x < 0) f.x += 1; else if (f.x > 1) f.x -= 1;
+    if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
+    ctx.globalAlpha = 0.35 + 0.5 * (f.r / 3.2);
+    ctx.fillStyle = "#f4f8ff";
+    ctx.beginPath(); ctx.arc(f.x * W, f.y * H, f.r, 0, 6.283); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ================= ИНТРО ================= */
+const introEl = document.getElementById("intro");
+const introTextEl = document.getElementById("intro-text");
+let mode = "intro";
+
+function runIntro() {
+  let i = 0;
+  const timer = setInterval(function () {
+    i++;
+    introTextEl.textContent = INTRO_TEXT.slice(0, i);
+    if (i >= INTRO_TEXT.length) {
+      clearInterval(timer);
+      introTextEl.classList.add("done");
+      setTimeout(endIntro, INTRO_HOLD * 1000);
+    }
+  }, INTRO_CHAR_MS);
+}
+
+function endIntro() {
+  introEl.classList.add("out");
+  document.getElementById("overlay").hidden = false;
+  mode = "wait";
+  setTimeout(function () { introEl.style.display = "none"; }, 2000);
+}
+runIntro();
+
+/* ================= ЗВУК И КНОПКА СТАРТ ================= */
+const audioEl = document.getElementById("bgm");
+const errorMsg = document.getElementById("error-msg");
+const overlay = document.getElementById("overlay");
+const startBtn = document.getElementById("start-btn");
+const noteEl = document.getElementById("note");
+
+audioEl.addEventListener("error", function () { errorMsg.style.display = "block"; });
+
+let soundStarted = false;
+function tryPlayAudio() {
+  if (soundStarted) return;
+  try {
+    const p = audioEl.play();
+    if (p !== undefined) {
+      p.then(function () { soundStarted = true; })
+       .catch(function (e) { console.log("Воспроизведение отклонено:", e.message); });
+    }
+  } catch (e) { /* музыка не критична */ }
+}
+
+let tScene = 0, angle = 0, last = 0, acc = 0;
+
+startBtn.addEventListener("click", function () {
+  try {
+    tryPlayAudio();
+    tScene = 0; angle = 0;
+    scheduleScene();
+    fw = [];
+    mode = "play";
+    overlay.style.display = "none";
+  } catch (e) { showFatal("СТАРТ: " + (e && e.message ? e.message : e)); }
+});
+
+window.addEventListener("pointerdown", function () {
+  if (mode === "play") {
+    try {
+      tScene = 0; angle = 0;
+      scheduleScene();
+      fw = [];
+    } catch (e) { showFatal("ПЕРЕЗАПУСК: " + (e && e.message ? e.message : e)); }
+  }
+});
+
+/* ================= ОТСЧЁТ ДО НОВОГО ГОДА ================= */
+function nyTarget() {
+  if (TEST_MODE) return new Date(Date.now() + 10 * 1000);
+  const now = new Date();
+  const jan1 = new Date(now.getFullYear(), 0, 1, 0, 0, 0);
+  if (now - jan1 < 12 * 3600 * 1000) return jan1;
+  return new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0);
+}
+const cdTarget = nyTarget();
+const cdEl = document.getElementById("cd");
+
+function updCd() {
+  const diff = Math.floor((cdTarget - Date.now()) / 1000);
+  if (diff <= 0) { if (mode === "wait") finishWait(); return; }
+  const d = Math.floor(diff / 86400);
+  const h = Math.floor(diff % 86400 / 3600);
+  document.getElementById("cd-d").textContent = d;
+  document.getElementById("cd-h").textContent = h;
+  document.getElementById("cd-m").textContent = Math.floor(diff % 3600 / 60);
+  document.getElementById("cd-s").textContent = diff % 60;
+  document.title = "🎄 до НГ: " + d + " дн " + h + " ч";
+}
+
+function finishWait() {
+  clearInterval(cdTimer);
+  cdEl.querySelector(".cd-top").textContent = "с наступившим!";
+  const sub = cdEl.querySelector(".cd-sub");
+  if (sub) sub.textContent = "";
+  document.title = "🎄 С Новым годом!";
+  mode = "ready";
+  setTimeout(function () {
+    cdEl.classList.add("out");
+    startBtn.hidden = false;
+    noteEl.hidden = false;
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        startBtn.classList.add("in");
+        noteEl.classList.add("in");
+      });
+    });
+    setTimeout(function () { cdEl.style.display = "none"; }, 1200);
+  }, 1500);
+}
+
+const cdTimer = setInterval(updCd, 250);
+updCd();
+
+/* ================= ЦИКЛ АНИМАЦИИ ================= */
+function frame(now) {
+  requestAnimationFrame(frame);
+  const t = now / 1000;
+  let dt = Math.min(t - last, 0.05); last = t;
+  acc += dt;
+  if (acc < 1 / 30) return;
+  dt = acc; acc = 0;
+  try {
+    if (mode === "play") {
+      tScene += dt;
+      angle += dt * 0.5;
+      updateSnow3D(dt);
+      render3D(tScene, angle);
+      updFw(tScene, dt);
+      drawFw();
+      drawTitle();
+      drawSignature();
+    } else if (mode === "intro") {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      renderWait(t, dt);
+    }
+  } catch (e) {
+    showFatal("КАДР: " + (e && e.message ? e.message : String(e)));
+  }
+}
+
+try {
+  setup();
+} catch (e) {
+  showFatal("СБОРКА СЦЕНЫ: " + (e && e.message ? e.message : String(e)));
+}
+window.addEventListener("resize", setup);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
